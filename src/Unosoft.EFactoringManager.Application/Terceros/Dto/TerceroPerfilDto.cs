@@ -32,6 +32,12 @@ namespace Unosoft.EFactoringManager.Terceros.Dto
         public float? TasaInteres { get; set; }
         public float? PorcNegociacion { get; set; }
 
+        /// <summary>
+        /// Check "volver a enviar" de la pantalla de solicitud de certificado: si es true se envía la
+        /// solicitud a Andes aunque exista una pendiente (p. ej. tras corregir el teléfono). Por defecto false.
+        /// </summary>
+        public bool ReenviarSolicitud { get; set; }
+
 
         public TerceroPerfilDto()
         {

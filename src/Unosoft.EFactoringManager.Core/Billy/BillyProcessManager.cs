@@ -42,6 +42,20 @@ namespace Unosoft.EFactoringManager.Billy
                                                               x.Cufe == cufe).FirstOrDefaultAsync();
         }
 
+        public async Task<Identity.ProcesoEndosoBilly> GetPorId(int id)
+        {
+            return await _procesoEndosoBillyRepositorio.FirstOrDefaultAsync(id);
+        }
+
+        /// <summary>
+        /// Tasa que se envía a Billy en la petición de endoso. Única fuente para el job de endoso
+        /// y para el reenvío automático del worker (se conserva la fórmula original).
+        /// </summary>
+        public static double CalcularTasaEndoso(int tipoTasaInteres, float tasaInteresCliente)
+        {
+            return tipoTasaInteres == 1 ? tasaInteresCliente / 10 : tasaInteresCliente / 100;
+        }
+
         //public List<Identity.ProcesoEndosoBilly> GetByEstado(int estado, DateTime? fechaProceso)
         //{
         //    return _procesoEndosoBillyRepositorio.GetAll().Where(x => x.Estado == estado 

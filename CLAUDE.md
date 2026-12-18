@@ -2,6 +2,17 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Sincronización con la versión en producción (V1)
+
+Este proyecto es la migración a .NET 9 de `C:\Proyectos\Unosoft.EFactoringManager\aspnet-core`
+(repo `Unosoft.EFactoringManager`, .NET Framework 4.7.2 / ABP 3.4), que sigue en producción y
+recibe cambios. **Todo cambio hecho en V1 debe traerse aquí** (la regla y la guía de adaptación
+están en la sección 9 de `.claude/CLAUDE.md` de V1). Los cambios se traen en ramas `sync-*`,
+referenciando los commits de origen.
+
+Última sincronización: commits V1 `614cec0`, `dad9eea`, `0cedd48`, `605df93`, `2fb489c`
+(rama `sync-v1-diciembre`, 2026-12-18). Si en V1 hay commits posteriores, falta traerlos.
+
 ## Build & Run Commands
 
 ```powershell

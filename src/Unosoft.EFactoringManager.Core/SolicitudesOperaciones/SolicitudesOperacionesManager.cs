@@ -623,6 +623,16 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                             await entryStream.WriteAsync(pdfBytes, 0, pdfBytes.Length);
                         }
                         entries++;
+
+                        if (string.IsNullOrEmpty(titulo.RepresentacionXml))
+                            continue;
+
+                        var xmlBytes = _titulosManager.ObtenerPdfTitulo(titulo.RepresentacionXml);
+                        var entryXml = zip.CreateEntry($"{titulo.IdTitulo}.xml");
+                        using (var entryStream = entryXml.Open())
+                        {
+                            await entryStream.WriteAsync(xmlBytes, 0, xmlBytes.Length);
+                        }
                     }
                 }
 
@@ -1079,7 +1089,10 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                 var titulo = await _titulosManager.ObtenerTituloPorId(tituloftp.NumeroTercero, tituloftp.IdTitulo, tituloftp.TipoTitulo);
 
                 if (titulo == null)
+                {
+                    index++;    // sin esto el while nunca termina
                     continue;
+                }
 
                 endosoBillyJob.Titulos.Add(titulo.CufeTitulo);
 

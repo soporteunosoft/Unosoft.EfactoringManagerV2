@@ -60,7 +60,8 @@ namespace Unosoft.EFactoringManager.Billy
                 {
                     var cufe = titulo.CufeTitulo;
 
-                    if (titulo.EstadosTitulos.Id != (int)EFactoringManagerConsts.EstadosTitulos.gEndosada)
+                    // Se usa la columna y no la navegación EstadosTitulos, que puede venir nula.
+                    if (titulo.EstadoTitulo != (int)EFactoringManagerConsts.EstadosTitulos.gEndosada)
                     {
                         var cargaResponde = proxy.CargarFacturaCufe(cufe).GetAwaiter().GetResult();
 
@@ -73,7 +74,8 @@ namespace Unosoft.EFactoringManager.Billy
                         if (statusList.Any(x => x == cargaResponde.Status))
                         {
                             _titulosManager.ActualizarEstadoTitulo(titulo, (int)EFactoringManagerConsts.EstadosTitulos.gValidando, null, solicitudOperacion).GetAwaiter().GetResult();  //Validando o Cargando la factura en el sistema de Billy
-                            var proceso = _billyProcessManager.Get(args.TipoDocumento, args.IdOficina, args.IdSolicitud, titulo.CudeTitulo).GetAwaiter().GetResult();
+                            // Se busca por CUFE, igual que se inserta: buscar por CUDE generaba registros duplicados.
+                            var proceso = _billyProcessManager.Get(args.TipoDocumento, args.IdOficina, args.IdSolicitud, titulo.CufeTitulo).GetAwaiter().GetResult();
 
                             if (proceso == null)
                             {
@@ -100,7 +102,7 @@ namespace Unosoft.EFactoringManager.Billy
                         }
                         else
                         {
-                            titulo.MensajeProcesamiento = cargaResponde.Response.Errors.FirstOrDefault().Title + " " + cargaResponde.Response.Errors.FirstOrDefault().Detail;
+                            titulo.MensajeProcesamiento = ObtenerMensajeError(cargaResponde);
                             titulo.CodigoError = cargaResponde.Status.ToString();
                             titulo.EstadoTitulo = (int)EFactoringManagerConsts.EstadosTitulos.gError;
                             _titulosManager.ActualizarTitulo(titulo).GetAwaiter().GetResult();
@@ -112,11 +114,20 @@ namespace Unosoft.EFactoringManager.Billy
                         }
                     }
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-
+                    Logger.Error($"Error cargando factura en Billy. Solicitud: {args.IdSolicitud} Cufe: {titulo?.CufeTitulo}", ex);
                 }
             }
+        }
+
+        private static string ObtenerMensajeError(BillyResponse<CargaRespondeDTO> respuesta)
+        {
+            var error = respuesta?.Response?.Errors?.FirstOrDefault();
+            if (error == null)
+                return $"Error cargando la factura en Billy (Status: {respuesta?.Status}).";
+
+            return $"{error.Title} {error.Detail}".Trim();
         }
 
     }

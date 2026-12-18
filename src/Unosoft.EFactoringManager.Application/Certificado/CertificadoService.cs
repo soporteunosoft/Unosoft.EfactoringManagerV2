@@ -44,11 +44,11 @@ namespace Unosoft.EFactoringManager.Certificado
                     case (int)EFactoringManagerConsts.TiposCertificados.gRepresentanteLegal:
                     case (int)EFactoringManagerConsts.TiposCertificados.gPerteneceEmpresa:
                     case (int)EFactoringManagerConsts.TiposCertificados.gPerteneceJuridica:
-                        respuesta = await _certificadoDigitalManager.CertificateVinculacionEmpresa(tercero.Id, tercero.VigenciaCert);
+                        respuesta = await _certificadoDigitalManager.CertificateVinculacionEmpresa(tercero.Id, tercero.VigenciaCert, tercero.ReenviarSolicitud);
                         break;
 
                     case (int)EFactoringManagerConsts.TiposCertificados.gPersonaNatual:
-                        respuesta = await _certificadoDigitalManager.CertificateVinculacionCertificados(tercero.Id, tercero.VigenciaCert);
+                        respuesta = await _certificadoDigitalManager.CertificateVinculacionCertificados(tercero.Id, tercero.VigenciaCert, tercero.ReenviarSolicitud);
                         break;
 
                     default:

@@ -48,6 +48,9 @@ namespace Unosoft.EFactoringManager.CertificadosDigitales
         private readonly AndesConfiguration _andesConfiguration;
         private readonly FirmasDetalleDocumentosManager _firmasDetalleDocumentosManager;
 
+        /// <summary>Logger inyectado por propiedad (convención de ABP).</summary>
+        public Castle.Core.Logging.ILogger Logger { get; set; } = Castle.Core.Logging.NullLogger.Instance;
+
         #endregion
 
         public CertificadoDigitalManager(Terceros.TercerosManager tercerosManager,
@@ -141,7 +144,10 @@ namespace Unosoft.EFactoringManager.CertificadosDigitales
         #endregion
 
 
-        public async Task<RespuestasDto> CertificateVinculacionCertificados(int numeroTercero, int vigenciaCert)
+        /// <param name="reenviarSolicitud">
+        /// true: se envía aunque exista una solicitud pendiente (el usuario corrigió datos y marcó "volver a enviar").
+        /// </param>
+        public async Task<RespuestasDto> CertificateVinculacionCertificados(int numeroTercero, int vigenciaCert, bool reenviarSolicitud = false)
         {
 
             CertificadosInput vinculacion = new CertificadosInput();
@@ -149,7 +155,11 @@ namespace Unosoft.EFactoringManager.CertificadosDigitales
             var tercero = await _tercerosManager.ObtenerTerceroPorId(numeroTercero);
 
 
-            if (tercero.VigenciaCert == null && tercero.FechaCert != null
+            if (reenviarSolicitud)
+            {
+                RegistrarReenvioSolicitud(tercero);
+            }
+            else if (tercero.VigenciaCert == null && tercero.FechaCert != null
                 && tercero.FechaCert.Value.AddDays(2) > DateTime.Now)
             {
                 return new RespuestasDto()
@@ -206,7 +216,11 @@ namespace Unosoft.EFactoringManager.CertificadosDigitales
 
 
 
-        public async Task<RespuestasDto> CertificateVinculacionEmpresa(int numeroTercero, int vigenciaCert)
+        /// <param name="reenviarSolicitud">
+        /// true: se envía aunque exista una solicitud pendiente (el usuario corrigió datos y marcó "volver a enviar").
+        /// No omite la validación de certificado vigente: un certificado ya emitido se corrige por reposición.
+        /// </param>
+        public async Task<RespuestasDto> CertificateVinculacionEmpresa(int numeroTercero, int vigenciaCert, bool reenviarSolicitud = false)
         {
             CertificateVinculacionEmpresaInput vinculacion = new CertificateVinculacionEmpresaInput();
 
@@ -224,7 +238,11 @@ namespace Unosoft.EFactoringManager.CertificadosDigitales
             };
             
 
-            if (!string.IsNullOrEmpty(tercero.NumSolicitudCert) && tercero.FechaCert != null )
+            if (reenviarSolicitud)
+            {
+                RegistrarReenvioSolicitud(tercero);
+            }
+            else if (!string.IsNullOrEmpty(tercero.NumSolicitudCert) && tercero.FechaCert != null )
             {
                 TimeSpan difFechas = DateTime.Now - tercero.FechaCert.Value;
                 int dias = difFechas.Days;
@@ -301,6 +319,19 @@ namespace Unosoft.EFactoringManager.CertificadosDigitales
             return repuesta;
         }
 
+
+        /// <summary>
+        /// Deja traza de la solicitud anterior antes de reenviar: al aceptarse la nueva, NumSolicitudCert
+        /// y FechaCert se sobrescriben y la solicitud previa ya no queda en el tercero.
+        /// </summary>
+        private void RegistrarReenvioSolicitud(Identity.Terceros tercero)
+        {
+            if (string.IsNullOrEmpty(tercero.NumSolicitudCert) && tercero.FechaCert == null)
+                return;
+
+            Logger.Warn($"Reenvío de solicitud de certificado. Tercero: {tercero.IdTercero} (Id {tercero.Id}). " +
+                        $"Solicitud anterior: {tercero.NumSolicitudCert ?? "(sin número)"} del {tercero.FechaCert:yyyy-MM-dd HH:mm}.");
+        }
 
         public async Task<bool> ValidarCertificado(string idTercero)
         {

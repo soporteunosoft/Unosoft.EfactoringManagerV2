@@ -161,7 +161,7 @@ namespace Unosoft.EFactoringManager.DetalleDocumentos
 
                 var documentos = await _detalleDocumentosManager.ObtenerDetalleDocumentosPorTercero(tercero.TerceroPadre?.IdTercero);
 
-                return !documentos.Any(x => x.Documento.Documentos.TipoFirma == (int)TipoFirma.Digital && (x.SinFirma = true || x.Documento.DirDocumento == null));
+                return !documentos.Any(x => x.Documento.Documentos.TipoFirma == (int)TipoFirma.Digital && (x.SinFirma || x.Documento.DirDocumento == null));
             }
             catch (Exception)
             {

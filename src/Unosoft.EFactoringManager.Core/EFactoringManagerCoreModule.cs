@@ -82,7 +82,10 @@ public class EFactoringManagerCoreModule : AbpModule
             && !string.IsNullOrWhiteSpace(token)
             && !string.IsNullOrWhiteSpace(market))
         {
+            // Workers separados: la validación de endosos (puede tardar con muchas facturas represadas)
+            // no debe retrasar el cambio de estado de las facturas recién cargadas.
             workManager.Add(IocManager.Resolve<ValidInvoinceBillyWorker>());
+            workManager.Add(IocManager.Resolve<ValidEndosoBillyWorker>());
         }
 #endif
     }

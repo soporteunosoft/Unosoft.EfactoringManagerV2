@@ -55,7 +55,7 @@ namespace Unosoft.EFactoringManager.Billy
                 return;
 
             var proxy = new BillyProxy(_billyConfiguration.UrlBase, _billyConfiguration.Token, _billyConfiguration.Market);
-            var tasa = solicitudOperacion.TipoTasaInteres == 1 ? solicitudOperacion.TasaInteresCliente / 10 : solicitudOperacion.TasaInteresCliente / 100;
+            var tasa = BillyProcessManager.CalcularTasaEndoso(solicitudOperacion.TipoTasaInteres, solicitudOperacion.TasaInteresCliente);
 
             foreach (var cufe in args.Titulos)
             {
@@ -63,9 +63,14 @@ namespace Unosoft.EFactoringManager.Billy
                 try
                 {
                     var titulo = _titulosManager.ObtenerTituloPorCufe(cufe).GetAwaiter().GetResult();
+                    if (titulo == null)
+                    {
+                        Logger.Warn($"Endoso Billy: título no encontrado. Solicitud: {args.IdSolicitud} Cufe: {cufe}");
+                        continue;
+                    }
+
                     var billyprocess = _billyProcessManager.Get(args.TipoDocumento, args.IdOficina, args.IdSolicitud, cufe).GetAwaiter().GetResult();
-                    if (billyprocess == null ||
-                        billyprocess.Estado == (int)EFactoringManagerConsts.EstadosTitulos.gEnProceso)
+                    if (!PuedeEnviarEndoso(solicitudOperacion, titulo, billyprocess))
                         continue;
                     try
                     {
@@ -102,9 +107,54 @@ namespace Unosoft.EFactoringManager.Billy
                 catch (Exception ex)
                 {
 
-                    Logger.Error("Error proceso Endoso : " + cufe + ";Error :" + ex.Message);
+                    Logger.Error("Error proceso Endoso : " + cufe, ex);
                 }
             }
+        }
+
+        /// <summary>
+        /// Solo se envía a Billy el endoso de facturas que pasaron la validación previa.
+        /// </summary>
+        private bool PuedeEnviarEndoso(Identity.SolicitudesOperaciones solicitudOperacion, Identity.Titulos titulo, ProcesoEndosoBilly billyprocess)
+        {
+            if (billyprocess == null)
+            {
+                Logger.Warn($"Endoso Billy: no existe proceso de validación. Solicitud: {solicitudOperacion.IdSolicitud} Cufe: {titulo.CufeTitulo}");
+                ActualizarTituloConError(solicitudOperacion, titulo, "No existe validación previa de la factura en Billy.");
+                return false;
+            }
+
+            switch (billyprocess.Estado)
+            {
+                case (int)EFactoringManagerConsts.EstadosTitulos.gEnProceso:
+                case (int)EFactoringManagerConsts.EstadosTitulos.gEndosada:
+                    // Ya enviada o ya endosada: no se repite la petición.
+                    return false;
+
+                case (int)EFactoringManagerConsts.EstadosTitulos.gValidando:
+                    ActualizarTituloConError(solicitudOperacion, titulo, "La factura aún se está validando en Billy.");
+                    return false;
+
+                case (int)EFactoringManagerConsts.EstadosTitulos.gNoEndosable:
+                    ActualizarTituloConError(solicitudOperacion, titulo, "La factura fue validada como NO endosable en Billy.");
+                    return false;
+
+                default:
+                    // gEndosable, o gError de un intento anterior (se permite reintentar).
+                    return true;
+            }
+        }
+
+        private void ActualizarTituloConError(Identity.SolicitudesOperaciones solicitudOperacion, Identity.Titulos titulo, string mensaje)
+        {
+            ActualizarTituloConError(solicitudOperacion, titulo, new BillyResponse<CargaRespondeDTO>()
+            {
+                Response = new CargaRespondeDTO()
+                {
+                    Errors = new List<Error>() { new Error() { Detail = mensaje } }
+                },
+                Status = System.Net.HttpStatusCode.PreconditionFailed
+            });
         }
 
         private void ActualizarProcesoBilly(ProcesoEndosoBilly billyprocess)

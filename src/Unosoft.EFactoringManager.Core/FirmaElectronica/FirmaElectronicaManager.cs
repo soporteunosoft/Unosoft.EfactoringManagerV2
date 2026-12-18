@@ -1,4 +1,6 @@
 ﻿using Abp.Domain.Services;
+using Abp.Domain.Uow;
+using System.Transactions;
 using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
@@ -29,6 +31,7 @@ namespace Unosoft.EFactoringManager.FirmaElectronica
         private readonly UserManager _userManager;
         private readonly AndesFEConfiguration _andesFEConfiguration;
         private readonly OficinaManager _oficinaManager;
+        private readonly IUnitOfWorkManager _unitOfWorkManager;
 
 
         public FirmaElectronicaManager(DocumentosManager documentosManager,
@@ -37,8 +40,10 @@ namespace Unosoft.EFactoringManager.FirmaElectronica
                                        UserManager userManager,
                                        TercerosManager tercerosManager,
                                        OficinaManager oficinaManager,
-                                       IOptions<AndesFEConfiguration> _settings)
+                                       IOptions<AndesFEConfiguration> _settings,
+                                       IUnitOfWorkManager unitOfWorkManager)
         {
+            _unitOfWorkManager = unitOfWorkManager;
             _documentosManager = documentosManager;
             _firmasDetalleDocumentosManager = firmasDetalleDocumentosManager;
             _detalleDocumentosManager = detalleDocumentosManager;
@@ -107,12 +112,11 @@ namespace Unosoft.EFactoringManager.FirmaElectronica
                         if (terceroPadre == null)
                             terceroPadre = await _tercerosManager.ObtenerTerceroPorId(detalleDoc.NumeroTercero);
 
+                        // 1. Primero Andes: si algo falla aquí, la BD no se ha modificado
+                        //    (el catch del documento no revierte la unidad de trabajo del AppService).
                         var uploadResponse = await proxy.Upload(detalleDoc.DirDocumento);
-
-                        foreach (var x in detalleDoc.FirmasDetalleDocumentos.ToList())
-                        {
-                            await _firmasDetalleDocumentosManager.EliminarFirmasDetalleDocumentos(x);
-                        }
+                        if (string.IsNullOrEmpty(uploadResponse?.Id))
+                            throw new Exception($"No se pudo cargar el documento {detalleDoc.Documentos.TipoDocumento.NomDocumento} en Andes. {uploadResponse?.Mensaje}".Trim());
 
                         FirmaDigitalRequest request = new FirmaDigitalRequest()
                         {
@@ -127,36 +131,59 @@ namespace Unosoft.EFactoringManager.FirmaElectronica
                         };
 
                         FEResponseDTO createResponse = await proxy.Create((TipoFirmaElectronica)detalleDoc.Documentos.TipoFirmaElectronica, request);
+                        if (string.IsNullOrEmpty(createResponse?.Id))
+                            throw new Exception($"Andes no creó el proceso de firma del documento {detalleDoc.Documentos.TipoDocumento.NomDocumento}. {createResponse?.Mensaje}".Trim());
 
-
-                        // Actualizar Detalle Documento  
-                        detalleDoc.IdFirmaElectronica = createResponse.Id;
-                        detalleDoc.FecModifica = DateTime.Now;
-                        detalleDoc.Firma = false;
-
-                        await _detalleDocumentosManager.Actualizar(detalleDoc);
-
-                        foreach (var x in listaFirmantes)
+                        // 2. Andes confirmó el proceso: ahora sí se actualiza la BD, en una unidad de trabajo
+                        //    propia que se guarda aquí mismo (los repositorios solo escriben al completarla),
+                        //    para que un error de BD se detecte dentro de este try y se pueda compensar.
+                        try
                         {
-                            await _firmasDetalleDocumentosManager.InsertarFirmasDetalleDocumentos(
-                                new Identity.FirmasDetalleDocumentos()
+                            using (var uow = _unitOfWorkManager.Begin(TransactionScopeOption.RequiresNew))
+                            {
+                                var detalleDocActualizar = await _detalleDocumentosManager.ObtenerDetalleDocumentoId(idDetDocumento);
+
+                                foreach (var x in detalleDocActualizar.FirmasDetalleDocumentos.ToList())
                                 {
-                                    OrdenFirma = x.Contador,
-                                    Firma = false,
-                                    HoraModifica = DateTime.Now.ToString("HH:mm:ss"),
-                                    FecModifica = DateTime.Now,
-                                    IdDetDoc = detalleDoc.Id,
-                                    NumeroTercero = detalleDoc.NumeroTercero,
-                                    NumTerceroFirma = x.NumeroTercero,
-                                    IdUsrMod = user.UserName
-                                });
+                                    await _firmasDetalleDocumentosManager.EliminarFirmasDetalleDocumentos(x);
+                                }
+
+                                detalleDocActualizar.IdFirmaElectronica = createResponse.Id;
+                                detalleDocActualizar.FecModifica = DateTime.Now;
+                                detalleDocActualizar.Firma = false;
+
+                                await _detalleDocumentosManager.Actualizar(detalleDocActualizar);
+
+                                foreach (var x in listaFirmantes)
+                                {
+                                    await _firmasDetalleDocumentosManager.InsertarFirmasDetalleDocumentos(
+                                        new Identity.FirmasDetalleDocumentos()
+                                        {
+                                            OrdenFirma = x.Contador,
+                                            Firma = false,
+                                            HoraModifica = DateTime.Now.ToString("HH:mm:ss"),
+                                            FecModifica = DateTime.Now,
+                                            IdDetDoc = detalleDocActualizar.Id,
+                                            NumeroTercero = detalleDocActualizar.NumeroTercero,
+                                            NumTerceroFirma = x.NumeroTercero,
+                                            IdUsrMod = user.UserName
+                                        });
+                                }
+
+                                await uow.CompleteAsync();
+                            }
                         }
-
-
+                        catch
+                        {
+                            // 3. Compensación: si la BD falla, se anula en Andes para no dejar un proceso
+                            //    huérfano que notifique a los firmantes sin que el sistema lo conozca.
+                            try { await proxy.Anular(createResponse.Id); } catch { }
+                            throw;
+                        }
                     }
                     catch (Exception ex)
                     {
-                        errorMensaje.Append(ex.Message);
+                        errorMensaje.AppendLine(ex.Message);
                     }
                 }
 
