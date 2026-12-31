@@ -430,14 +430,18 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
         [HttpPost]
         public async Task<GetSingleRespuesta> GenerarArchivoCufeXSolicitud(SolicitudOperacionesRequestDto request)
         {
-            await _solicitudesOperacionesManager.GenerarArchivoCufeSolicitud(request.TipoDocumento, request.IdOficina, request.IdSolicitud);
+            if (!await _solicitudesOperacionesManager.GenerarArchivoCufeSolicitud(request.TipoDocumento, request.IdOficina, request.IdSolicitud))
+                return new GetSingleRespuesta(DateTime.Now, 0, "No se enviaron facturas a Cufe: no hay facturas por enviar o no está configurado el envío (Billy/FTP)");
+
             return new GetSingleRespuesta(DateTime.Now, 1, "Generación de Archivo Cufe en proceso");
         }
 
         [HttpPost]
         public async Task<GetSingleRespuesta> CargarFacturaCufeXSolicitud(SolicitudOperacionesRequestDto request)
         {
-            await _solicitudesOperacionesManager.CargarFacturaCufeXSolicitud(request.TipoDocumento, request.IdOficina, request.IdSolicitud);
+            if (!await _solicitudesOperacionesManager.CargarFacturaCufeXSolicitud(request.TipoDocumento, request.IdOficina, request.IdSolicitud))
+                return new GetSingleRespuesta(DateTime.Now, 0, "No se cargaron facturas: no hay facturas por enviar o no está configurado Billy");
+
             return new GetSingleRespuesta(DateTime.Now, 1, "Cargue de factura(s) por Cufe en proceso");
         }
 

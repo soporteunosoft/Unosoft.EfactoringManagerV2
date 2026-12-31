@@ -1017,49 +1017,74 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
         }
 
 
-        public async Task GenerarArchivoCufeSolicitud(string tipoDocumento, int idOficina, int idSolicitud)
+        /// <summary>
+        /// Envía las facturas de la solicitud a CUFES: por Billy si está configurado, si no por FTP (EBill).
+        /// </summary>
+        /// <returns>false si no hay a dónde enviar o no hay facturas por enviar; la solicitud no cambia de estado.</returns>
+        public async Task<bool> GenerarArchivoCufeSolicitud(string tipoDocumento, int idOficina, int idSolicitud)
         {
+            if (!string.IsNullOrWhiteSpace(_billyConfiguration.Token))
+                return await EnviarFacturasABilly(tipoDocumento, idOficina, idSolicitud);
+
+            if (_eBillFtpConfiguration.UserName == null)
+                return false;
+
             var solicitudOperacion = await _solicitudesOperacionesRepositorio.GetAll().Where(a => a.TipoDocumento == tipoDocumento && a.IdOficina == idOficina && a.IdSolicitud == idSolicitud).FirstOrDefaultAsync();
 
-
             if (solicitudOperacion == null)
-                return;
+                return false;
 
             var estadoSolicitud = await _estadosSolicitudesManager.ObtenerEstadosSolicitudes(tipoDocumento, EstadosSolicitudesTipoDocumentoSCU.SCU_Cufes);
-
             solicitudOperacion.EstadoSolicitud = estadoSolicitud.Id;
-
             await _solicitudesOperacionesRepositorio.UpdateAsync(solicitudOperacion);
 
-
-            if (_billyConfiguration.Token != null)
-            {
-                _backgroundJobManager.Enqueue<UploadInvoiceBillyJob, BillyJobArgs>(new BillyJobArgs()
-                {
-                    IdOficina = idOficina,
-                    IdSolicitud = idSolicitud,
-                    TipoDocumento = tipoDocumento
-                });
-            }
-
-            else if (_eBillFtpConfiguration.UserName != null)
-            {
-                _backgroundJobManager.Enqueue<GenerarArchivoSolicitudJob, FileFTPJobArgs>(new FileFTPJobArgs() { IdOficina = idOficina, IdSolicitud = idSolicitud, TipoDocumento = tipoDocumento });
-            }
+            _backgroundJobManager.Enqueue<GenerarArchivoSolicitudJob, FileFTPJobArgs>(new FileFTPJobArgs() { IdOficina = idOficina, IdSolicitud = idSolicitud, TipoDocumento = tipoDocumento });
+            return true;
         }
 
-        public async Task CargarFacturaCufeXSolicitud(string tipoDocumento, int idOficina, int idSolicitud)
+        public async Task<bool> CargarFacturaCufeXSolicitud(string tipoDocumento, int idOficina, int idSolicitud)
         {
-            var solicitudOperacion = await _solicitudesOperacionesRepositorio.GetAll().Where(a => a.TipoDocumento == tipoDocumento && a.IdOficina == idOficina && a.IdSolicitud == idSolicitud).FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(_billyConfiguration.Token))
+                return false;
 
+            return await EnviarFacturasABilly(tipoDocumento, idOficina, idSolicitud);
+        }
+
+        /// <summary>
+        /// Deja las facturas en Validando y la solicitud en CUFES antes de encolar la carga en Billy, en la
+        /// misma unidad de trabajo: así la solicitud y sus facturas cambian juntas y, si algo falla, no se
+        /// guarda ni el cambio de estado ni el job. Si la carga falla, UploadInvoiceBillyJob marca la factura en Error.
+        /// </summary>
+        private async Task<bool> EnviarFacturasABilly(string tipoDocumento, int idOficina, int idSolicitud)
+        {
+            var solicitudOperacion = await _solicitudesOperacionesRepositorio.GetAll()
+                                        .Include(s => s.DetalleSolicitudes)
+                                        .ThenInclude(d => d.Titulo)
+                                        .Where(a => a.TipoDocumento == tipoDocumento && a.IdOficina == idOficina && a.IdSolicitud == idSolicitud)
+                                        .FirstOrDefaultAsync();
 
             if (solicitudOperacion == null)
-                return;
+                return false;
+
+            // Mismo criterio que UploadInvoiceBillyJob: se cargan todas las facturas que no estén endosadas.
+            var titulos = solicitudOperacion.DetalleSolicitudes
+                                .Select(d => d.Titulo)
+                                .Where(t => t != null && t.EstadoTitulo != (int)EFactoringManagerConsts.EstadosTitulos.gEndosada)
+                                .ToList();
+
+            if (titulos.Count == 0)
+                return false;
+
+            foreach (var titulo in titulos)
+            {
+                // Se limpia el error de un intento anterior.
+                titulo.MensajeProcesamiento = "";
+                titulo.CodigoError = "";
+                await _titulosManager.ActualizarEstadoTitulo(titulo, (int)EFactoringManagerConsts.EstadosTitulos.gValidando, null, solicitudOperacion);
+            }
 
             var estadoSolicitud = await _estadosSolicitudesManager.ObtenerEstadosSolicitudes(tipoDocumento, EstadosSolicitudesTipoDocumentoSCU.SCU_Cufes);
-
             solicitudOperacion.EstadoSolicitud = estadoSolicitud.Id;
-
             await _solicitudesOperacionesRepositorio.UpdateAsync(solicitudOperacion);
 
             _backgroundJobManager.Enqueue<UploadInvoiceBillyJob, BillyJobArgs>(new BillyJobArgs()
@@ -1068,6 +1093,7 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                 IdSolicitud = idSolicitud,
                 TipoDocumento = tipoDocumento
             });
+            return true;
         }
 
         public async Task GenerarArchivoEndosoSolicitud(FileEndosoFTPJobArgs fileEndoso)

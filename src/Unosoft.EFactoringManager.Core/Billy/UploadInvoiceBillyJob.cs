@@ -117,7 +117,33 @@ namespace Unosoft.EFactoringManager.Billy
                 catch (Exception ex)
                 {
                     Logger.Error($"Error cargando factura en Billy. Solicitud: {args.IdSolicitud} Cufe: {titulo?.CufeTitulo}", ex);
+                    MarcarErrorCarga(titulo, solicitudOperacion, ex);
                 }
+            }
+        }
+
+        /// <summary>
+        /// La factura quedó en Validando al pulsar CUFES: si la carga falla por una excepción (timeout, Billy caído…)
+        /// se marca en Error con el motivo, para que no quede en Validando sin haberse cargado, y la solicitud vuelve
+        /// a Inicial (igual que con un 500 de Billy) para poder reintentar desde el botón CUFES.
+        /// </summary>
+        private void MarcarErrorCarga(Identity.Titulos titulo, Identity.SolicitudesOperaciones solicitudOperacion, Exception ex)
+        {
+            if (titulo == null)
+                return;
+
+            try
+            {
+                var mensaje = $"Error cargando la factura en Billy: {ex.GetBaseException().Message}";
+                titulo.MensajeProcesamiento = mensaje.Length > 500 ? mensaje.Substring(0, 500) : mensaje;
+                titulo.CodigoError = "EXCEPCION";
+                titulo.EstadoTitulo = (int)EFactoringManagerConsts.EstadosTitulos.gError;
+                _titulosManager.ActualizarTitulo(titulo).GetAwaiter().GetResult();
+                _solicitudesOperaciones.ActualizarEstadoSolicitud(solicitudOperacion, (int)EFactoringManagerConsts.EstadosSolicitudes.gInicial, null).GetAwaiter().GetResult();
+            }
+            catch (Exception exMarcar)
+            {
+                Logger.Error($"No se pudo marcar en error la factura. Cufe: {titulo.CufeTitulo}", exMarcar);
             }
         }
 
