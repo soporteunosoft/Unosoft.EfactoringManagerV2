@@ -540,6 +540,8 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                 query = _solicitudesOperacionesRepositorio.GetAll()
                     .Include(x => x.Tercero)
                     .Include(x => x.EstadoSol)
+                    .Include(x => x.DetalleSolicitudes)
+                    .ThenInclude(d => d.Pagador)
                     .Where(x =>
                         x.Tercero.IdComisionista == terceroPadre.IdTercero &&
                         (string.IsNullOrEmpty(tipoDocumento) || x.TipoDocumento == tipoDocumento) &&
@@ -551,6 +553,8 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                 query = _solicitudesOperacionesRepositorio.GetAll()
                     .Include(x => x.Tercero)
                     .Include(x => x.EstadoSol)
+                    .Include(x => x.DetalleSolicitudes)
+                    .ThenInclude(d => d.Pagador)
                     .Where(x =>
                         (numeroTercero == 0 || x.Tercero.Id == numeroTercero) &&
                         (string.IsNullOrEmpty(tipoDocumento) || x.TipoDocumento == tipoDocumento) &&
