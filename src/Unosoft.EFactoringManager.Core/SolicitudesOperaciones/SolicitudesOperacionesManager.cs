@@ -62,6 +62,9 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
         private readonly AppSettings _appSettings;
         private readonly NotificacionesManager _notificacionesManager;
 
+        /// <summary>Inyectado por propiedad (Castle Windsor); escribe en el log de la aplicación.</summary>
+        public Castle.Core.Logging.ILogger Logger { get; set; } = Castle.Core.Logging.NullLogger.Instance;
+
         #endregion
 
         public SolicitudesOperacionesManager(ISolicitudesOperacionesRepositorio solicitudesOperacionesRepositorio, Terceros.TercerosManager tercerosManager,
@@ -1030,13 +1033,23 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
             if (!string.IsNullOrWhiteSpace(_billyConfiguration.Token))
                 return await EnviarFacturasABilly(tipoDocumento, idOficina, idSolicitud);
 
+            var solicitud = $"{tipoDocumento}-{idOficina}-{idSolicitud}";
+
             if (_eBillFtpConfiguration.UserName == null)
+            {
+                Logger.Warn($"[CUFES] Solicitud {solicitud}: no hay Billy ni FTP configurado; no se envía nada.");
                 return false;
+            }
 
             var solicitudOperacion = await _solicitudesOperacionesRepositorio.GetAll().Where(a => a.TipoDocumento == tipoDocumento && a.IdOficina == idOficina && a.IdSolicitud == idSolicitud).FirstOrDefaultAsync();
 
             if (solicitudOperacion == null)
+            {
+                Logger.Warn($"[CUFES] Solicitud {solicitud} no encontrada.");
                 return false;
+            }
+
+            Logger.Info($"[CUFES] Solicitud {solicitud}: se envía por FTP (estado previo {solicitudOperacion.EstadoSolicitud}).");
 
             var estadoSolicitud = await _estadosSolicitudesManager.ObtenerEstadosSolicitudes(tipoDocumento, EstadosSolicitudesTipoDocumentoSCU.SCU_Cufes);
             solicitudOperacion.EstadoSolicitud = estadoSolicitud.Id;
@@ -1049,7 +1062,10 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
         public async Task<bool> CargarFacturaCufeXSolicitud(string tipoDocumento, int idOficina, int idSolicitud)
         {
             if (string.IsNullOrWhiteSpace(_billyConfiguration.Token))
+            {
+                Logger.Warn($"[CUFES-Billy] Solicitud {tipoDocumento}-{idOficina}-{idSolicitud}: Billy no está configurado; no se envía nada.");
                 return false;
+            }
 
             return await EnviarFacturasABilly(tipoDocumento, idOficina, idSolicitud);
         }
@@ -1067,8 +1083,13 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                                         .Where(a => a.TipoDocumento == tipoDocumento && a.IdOficina == idOficina && a.IdSolicitud == idSolicitud)
                                         .FirstOrDefaultAsync();
 
+            var solicitud = $"{tipoDocumento}-{idOficina}-{idSolicitud}";
+
             if (solicitudOperacion == null)
+            {
+                Logger.Warn($"[CUFES-Billy] Solicitud {solicitud} no encontrada.");
                 return false;
+            }
 
             // Mismo criterio que UploadInvoiceBillyJob: se cargan todas las facturas que no estén endosadas.
             var titulos = solicitudOperacion.DetalleSolicitudes
@@ -1077,16 +1098,24 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                                 .ToList();
 
             if (titulos.Count == 0)
+            {
+                Logger.Warn($"[CUFES-Billy] Solicitud {solicitud}: no hay facturas por enviar " +
+                            $"({solicitudOperacion.DetalleSolicitudes.Count} en el detalle, todas endosadas o sin título).");
                 return false;
+            }
 
             foreach (var titulo in titulos)
             {
+                Logger.Info($"[CUFES-Billy] Solicitud {solicitud}: Título {titulo.IdTitulo} (Cufe {titulo.CufeTitulo}) " +
+                            $"pasa de estado {titulo.EstadoTitulo} a Validando.");
+
                 // Se limpia el error de un intento anterior.
                 titulo.MensajeProcesamiento = "";
                 titulo.CodigoError = "";
                 await _titulosManager.ActualizarEstadoTitulo(titulo, (int)EFactoringManagerConsts.EstadosTitulos.gValidando, null, solicitudOperacion);
             }
 
+            var estadoAnterior = solicitudOperacion.EstadoSolicitud;
             var estadoSolicitud = await _estadosSolicitudesManager.ObtenerEstadosSolicitudes(tipoDocumento, EstadosSolicitudesTipoDocumentoSCU.SCU_Cufes);
             solicitudOperacion.EstadoSolicitud = estadoSolicitud.Id;
             await _solicitudesOperacionesRepositorio.UpdateAsync(solicitudOperacion);
@@ -1097,6 +1126,9 @@ namespace Unosoft.EFactoringManager.SolicitudesOperaciones
                 IdSolicitud = idSolicitud,
                 TipoDocumento = tipoDocumento
             });
+
+            Logger.Info($"[CUFES-Billy] Solicitud {solicitud}: pasa de estado {estadoAnterior} a {estadoSolicitud.Id} (CUFES), " +
+                        $"{titulos.Count} factura(s) en Validando; se encola UploadInvoiceBillyJob.");
             return true;
         }
 
